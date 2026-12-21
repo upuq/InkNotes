@@ -1,0 +1,95 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Version shown in the app and in the release name: <prefix>.<run number>, e.g. 0.2.17
+env:
+  VERSION_PREFIX: "0.4"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Needed to create the release. Pull requests from forks only get read access anyway.
+    permissions:
+      contents: write
+    env:
+      # Optional signing secrets. Without them the APK is signed with the debug key.
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Uses the most recently committed ZIP in the repository root; without a ZIP, the repo itself.
+      - name: Unpack project
+        run: |
+          shopt -s nullglob
+          ZIP=$(for f in *.zip; do printf '%s\t%s\n' "$(git log -1 --format=%ct -- "$f")" "$f"; done | sort -n | tail -n1 | cut -f2-)
+          ROOT=.
+          if [ -n "$ZIP" ]; then
+            unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+            ROOT="$RUNNER_TEMP/src"
+          fi
+          SETTINGS=$(find "$ROOT" -name settings.gradle.kts | head -n1)
+          test -n "$SETTINGS" || { echo "No Android project found"; exit 1; }
+          echo "PROJECT=$(realpath "$(dirname "$SETTINGS")")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+        working-directory: ${{ env.PROJECT }}
+
+      - name: Set version
+        run: echo "VERSION=${VERSION_PREFIX}.${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Decode signing key
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+        working-directory: ${{ env.PROJECT }}
+
+      - name: Build release APK
+        working-directory: ${{ env.PROJECT }}
+        run: >
+          ./gradlew assembleRelease --stacktrace
+          -PversionCode=${{ github.run_number }}
+          -PversionName=${{ env.VERSION }}
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp "$PROJECT"/app/build/outputs/apk/release/*.apk "dist/InkNote-${VERSION}.apk"
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InkNote-${{ env.VERSION }}
+          path: dist/*.apk
+
+      # Every push to main (not pull requests) becomes a GitHub Release with the APK attached.
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: InkNote ${{ env.VERSION }}
+          files: dist/*.apk
+          generate_release_notes: true
