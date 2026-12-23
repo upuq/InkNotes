@@ -70,7 +70,7 @@ jobs:
         working-directory: ${{ env.PROJECT }}
         run: >
           ./gradlew assembleRelease --stacktrace
-          -PversionCode=${{ github.run_number }}
+          -PversionCode=10${{ github.run_number }}
           -PversionName=${{ env.VERSION }}
 
       - name: Name the APK
