@@ -28,15 +28,26 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Uses the most recently committed ZIP in the repository root; without a ZIP, the repo itself.
+      # Full version: the newest ZIP in the repository root that is not named Update*.zip.
+      # Update*.zip files hold only changed files. Those committed since the full version are
+      # unpacked over it, in the order of their names (Update-01, Update-02, ...).
+      # Without any ZIP, the repo itself is built.
       - name: Unpack project
         run: |
           shopt -s nullglob
-          ZIP=$(for f in *.zip; do printf '%s\t%s\n' "$(git log -1 --format=%ct -- "$f")" "$f"; done | sort -n | tail -n1 | cut -f2-)
+          changed() { git log -1 --format=%ct -- "$1"; }
+          ZIP=$(for f in *.zip; do [[ "$f" == Update* ]] || printf '%s\t%s\n' "$(changed "$f")" "$f"; done | sort -n | tail -n1 | cut -f2-)
           ROOT=.
           if [ -n "$ZIP" ]; then
-            unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
             ROOT="$RUNNER_TEMP/src"
+            unzip -q "$ZIP" -d "$ROOT"
+            echo "Full version: $ZIP"
+            for u in Update*.zip; do
+              if [ "$(changed "$u")" -ge "$(changed "$ZIP")" ]; then
+                unzip -qo "$u" -d "$ROOT"
+                echo "Applied: $u"
+              fi
+            done
           fi
           SETTINGS=$(find "$ROOT" -name settings.gradle.kts | head -n1)
           test -n "$SETTINGS" || { echo "No Android project found"; exit 1; }
