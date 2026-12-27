@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VERSION_PREFIX: "0.4"
+  VERSION_PREFIX: "5.0"
 
 jobs:
   build:
