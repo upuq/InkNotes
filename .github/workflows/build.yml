@@ -57,6 +57,9 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # No extra Gradle run after the build just to tidy the cache.
+          cache-cleanup: never
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -75,6 +78,9 @@ jobs:
         working-directory: ${{ env.PROJECT }}
         run: >
           ./gradlew assembleRelease --stacktrace --build-cache --parallel
+          "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+          -Pkotlin.incremental=false
+          -Pkotlin.compiler.execution.strategy=in-process
           -PversionCode=100${{ github.run_number }}
           -PversionName=${{ env.VERSION }}
 
@@ -83,7 +89,9 @@ jobs:
           mkdir -p dist
           cp "$PROJECT"/app/build/outputs/apk/release/*.apk "dist/InkNote-${VERSION}.apk"
 
+      # On main the APK is in the release anyway.
       - name: Upload APK as workflow artifact
+        if: github.ref != 'refs/heads/main' || github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: InkNote-${{ env.VERSION }}
